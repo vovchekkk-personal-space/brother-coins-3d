@@ -72,6 +72,10 @@
   .badge.visible {
     display: inline-block;
   }
+  .badge-btn {
+    pointer-events: auto;
+    cursor: pointer;
+  }
   .stats {
     display: flex;
     align-items: center;
@@ -200,7 +204,8 @@
     <div class="brand">
       <div class="title">БРАТ И МОНЕТКИ 3D</div>
       <div class="badge" id="boostBadge">БУСТ</div>
-      <div class="badge visible" id="musicBadge">Музыка: ВКЛ</div>
+      <div class="badge visible badge-btn" id="viewBadge">Вид: Базовый</div>
+      <div class="badge visible badge-btn" id="musicBadge">Музыка: ВКЛ</div>
     </div>
     <div class="stats">
       <div class="stat"><span>Счёт:</span><strong id="scoreEl">0</strong></div>
@@ -227,7 +232,7 @@
     <button class="btn" id="startBtn" type="button">Играть (OK)</button>
   </div>
 
-  <div class="hint">Пульт: Стрелки — направление · OK — старт / пауза · 0 — музыка · Назад — выход</div>
+  <div class="hint">Пульт: Стрелки — направление · OK — старт / пауза · 0 — вид камеры · 9 — музыка · Назад — выход</div>
 </div>
 
 <script>
@@ -265,9 +270,11 @@
   var livesEl = document.getElementById("livesEl");
   var bestEl = document.getElementById("bestEl");
   var boostBadge = document.getElementById("boostBadge");
+  var viewBadge = document.getElementById("viewBadge");
   var musicBadge = document.getElementById("musicBadge");
 
   var state = "ready";
+  var fpView = false;
   var score = 0;
   var level = 1;
   var lives = 3;
@@ -307,7 +314,9 @@
 
   var cam = {
     x: 9,
-    z: 5
+    z: 5,
+    fpYaw: 0,
+    fpMix: 0
   };
 
   bestEl.textContent = String(best);
@@ -713,14 +722,42 @@
     try {
       localStorage.setItem(MUSIC_KEY, musicMuted ? "0" : "1");
     } catch (e) {}
-    updateMusicBadge();
+    function updateViewBadge() {
+    viewBadge.textContent = fpView ? "Вид: 1-е лицо" : "Вид: Базовый";
+    viewBadge.style.color = fpView ? "#facc15" : "#38bdf8";
+    viewBadge.style.borderColor = fpView ? "rgba(250,204,21,0.55)" : "rgba(56,189,248,0.4)";
+  }
+
+  function toggleView() {
+    ensureAudio();
+    fpView = !fpView;
+    updateViewBadge();
+    playTone(fpView ? 740 : 480, 0.08, "triangle", 0.05, fpView ? 920 : 360);
+  }
+
+  updateMusicBadge();
+  updateViewBadge();
     if (!musicMuted && audioCtx) {
       nextStepTime = audioCtx.currentTime + 0.02;
       playTone(660, 0.08, "triangle", 0.06, 880);
     }
   }
 
+  function updateViewBadge() {
+    viewBadge.textContent = fpView ? "Вид: 1-е лицо" : "Вид: Базовый";
+    viewBadge.style.color = fpView ? "#facc15" : "#38bdf8";
+    viewBadge.style.borderColor = fpView ? "rgba(250,204,21,0.55)" : "rgba(56,189,248,0.4)";
+  }
+
+  function toggleView() {
+    ensureAudio();
+    fpView = !fpView;
+    updateViewBadge();
+    playTone(fpView ? 740 : 480, 0.08, "triangle", 0.05, fpView ? 920 : 360);
+  }
+
   updateMusicBadge();
+  updateViewBadge();
 
   function playTone(freq, duration, type, volume, endFreq) {
     if (!audioCtx) return;
@@ -795,6 +832,7 @@
     player.turbo = 0;
     cam.x = 5.5;
     cam.z = 3.5;
+    cam.fpYaw = player.angle;
 
     brothers = [createBrother(17, 9, 0)];
     if (level >= 3) {
@@ -1363,9 +1401,36 @@
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
 
     var aspect = canvas.width / Math.max(1, canvas.height);
-    var proj = mat4Perspective(48 * Math.PI / 180, aspect, 0.5, 80.0);
-    var eye = [cam.x, 6.8, cam.z + 5.8];
-    var target = [cam.x, 0.35, cam.z - 0.6];
+    var m = cam.fpMix;
+    var fovDeg = 48 + (66 - 48) * m;
+    var nearPlane = 0.5 + (0.08 - 0.5) * m;
+    var proj = mat4Perspective(fovDeg * Math.PI / 180, aspect, nearPlane, 80.0);
+    var baseEyeX = cam.x;
+    var baseEyeY = 6.8;
+    var baseEyeZ = cam.z + 5.8;
+    var baseTgtX = cam.x;
+    var baseTgtY = 0.35;
+    var baseTgtZ = cam.z - 0.6;
+    var moving = state === "playing" && (player.dir.x !== 0 || player.dir.y !== 0);
+    var bob = moving ? Math.abs(Math.sin(player.stepPhase)) * 0.04 : 0;
+    var fwdX = Math.sin(cam.fpYaw);
+    var fwdZ = Math.cos(cam.fpYaw);
+    var fpEyeX = player.x;
+    var fpEyeY = 0.86 + bob;
+    var fpEyeZ = player.y;
+    var fpTgtX = player.x + fwdX * 2.5;
+    var fpTgtY = 0.68 + bob * 0.4;
+    var fpTgtZ = player.y + fwdZ * 2.5;
+    var eye = [
+      baseEyeX + (fpEyeX - baseEyeX) * m,
+      baseEyeY + (fpEyeY - baseEyeY) * m,
+      baseEyeZ + (fpEyeZ - baseEyeZ) * m
+    ];
+    var target = [
+      baseTgtX + (fpTgtX - baseTgtX) * m,
+      baseTgtY + (fpTgtY - baseTgtY) * m,
+      baseTgtZ + (fpTgtZ - baseTgtZ) * m
+    ];
     var view = mat4LookAt(eye, target, [0, 1, 0]);
     var vp = mat4Multiply(proj, view);
     currentMvp = vp;
@@ -1413,7 +1478,7 @@
       drawMesh(octMesh, vp, p.x, 0.5 + pbob, p.y, 0.3, nowSec * 3.2, 0.54, 0.64, 0.54, col, [col[0] * 0.25, col[1] * 0.25, col[2] * 0.25]);
     }
 
-    if (!(player.invuln > 0 && Math.floor(nowSec * 14) % 2 === 0)) {
+    if (cam.fpMix < 0.72 && !(player.invuln > 0 && Math.floor(nowSec * 14) % 2 === 0)) {
       var ring = player.shield ? [0.2, 0.83, 0.6] : (player.turbo > 0 ? [0.22, 0.74, 0.97] : null);
       drawCharacter3D(vp, player.x, player.y, player.angle, [0.12, 0.78, 0.56], [0.96, 0.84, 0.72], [0.06, 0.65, 0.91], player.stepPhase, 1.0, false, ring);
     }
@@ -1449,11 +1514,34 @@
     render();
   }
 
+  function setPlayerDirection(sx, sy) {
+    if (!fpView) {
+      player.nextDir = { x: sx, y: sy };
+      return;
+    }
+    var fx = (player.dir.x !== 0 || player.dir.y !== 0) ? player.dir.x : Math.round(Math.sin(player.angle));
+    var fy = (player.dir.x !== 0 || player.dir.y !== 0) ? player.dir.y : Math.round(Math.cos(player.angle));
+    if (sy === -1) {
+      player.nextDir = { x: fx, y: fy };
+    } else if (sy === 1) {
+      player.nextDir = { x: -fx, y: -fy };
+    } else if (sx === -1) {
+      player.nextDir = { x: fy, y: -fx };
+    } else if (sx === 1) {
+      player.nextDir = { x: -fy, y: fx };
+    }
+  }
+
   function loop(ts) {
     if (!lastTime) lastTime = ts;
     var dt = Math.min(0.05, (ts - lastTime) / 1000);
     lastTime = ts;
     update(dt);
+    var camTargetMix = fpView ? 1 : 0;
+    cam.fpMix += (camTargetMix - cam.fpMix) * Math.min(1, dt * 10);
+    if (Math.abs(camTargetMix - cam.fpMix) < 0.002) cam.fpMix = camTargetMix;
+    var yawDiff = Math.atan2(Math.sin(player.angle - cam.fpYaw), Math.cos(player.angle - cam.fpYaw));
+    cam.fpYaw += yawDiff * Math.min(1, dt * 11);
     updateMusic();
     render();
     window.requestAnimationFrame(loop);
@@ -1464,20 +1552,23 @@
     var key = e.key || "";
     if (key === "ArrowUp" || code === 38 || key === "w" || key === "W") {
       e.preventDefault();
-      player.nextDir = { x: 0, y: -1 };
+      setPlayerDirection(0, -1);
     } else if (key === "ArrowDown" || code === 40 || key === "s" || key === "S") {
       e.preventDefault();
-      player.nextDir = { x: 0, y: 1 };
+      setPlayerDirection(0, 1);
     } else if (key === "ArrowLeft" || code === 37 || key === "a" || key === "A") {
       e.preventDefault();
-      player.nextDir = { x: -1, y: 0 };
+      setPlayerDirection(-1, 0);
     } else if (key === "ArrowRight" || code === 39 || key === "d" || key === "D") {
       e.preventDefault();
-      player.nextDir = { x: 1, y: 0 };
+      setPlayerDirection(1, 0);
     } else if (key === "Enter" || key === " " || code === 13 || code === 32 || code === 415 || code === 19) {
       e.preventDefault();
       startOrResume();
-    } else if (key === "0" || code === 48 || code === 96 || key === "m" || key === "M" || code === 77) {
+    } else if (key === "0" || code === 48 || code === 96 || key === "v" || key === "V" || code === 86) {
+      e.preventDefault();
+      toggleView();
+    } else if (key === "9" || code === 57 || code === 105 || key === "m" || key === "M" || code === 77) {
       e.preventDefault();
       toggleMusic();
     } else if (key === "Backspace" || key === "Escape" || code === 8 || code === 27 || code === 461 || code === 10009) {
@@ -1493,6 +1584,8 @@
   });
 
   startBtn.addEventListener("click", startOrResume);
+  viewBadge.addEventListener("click", toggleView);
+  musicBadge.addEventListener("click", toggleMusic);
   window.addEventListener("resize", resize);
 
   initGL();
